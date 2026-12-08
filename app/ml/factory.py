@@ -63,6 +63,8 @@ def _build_onnx(
         iou_threshold=settings.detector_iou_threshold,
         max_detections=settings.detector_max_detections,
         intra_op_threads=settings.onnx_intra_op_threads,
+        inter_op_threads=settings.onnx_inter_op_threads,
+        cpu_mem_arena=settings.onnx_cpu_mem_arena,
     )
 
     classifier = None
@@ -73,6 +75,8 @@ def _build_onnx(
                 catalog=catalog,
                 input_size=settings.classifier_input_size,
                 intra_op_threads=settings.onnx_intra_op_threads,
+                inter_op_threads=settings.onnx_inter_op_threads,
+                cpu_mem_arena=settings.onnx_cpu_mem_arena,
             )
         elif strict:
             raise ModelNotReadyError(f"Classifier model not found: {classifier_path}")

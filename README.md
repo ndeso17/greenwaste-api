@@ -25,7 +25,8 @@ titik seimbang terbaik.
 ```text
                          ┌──────────────────────────────┐
   Next.js (feat/ui-pkk)  │  FastAPI                     │
-  ─────────────────────▶ │  /api/v1/detections          │
+  ─────────────────────▶ │  /api/v1/system              │
+                         │  /api/v1/detections          │
                          │  /api/v1/reviews             │
                          │  /api/v1/stats               │
                          │  /ws/detections              │
@@ -34,10 +35,11 @@ titik seimbang terbaik.
                     ┌───────────────────┼────────────────────┐
                     ▼                   ▼                    ▼
             ┌───────────────┐   ┌───────────────┐   ┌───────────────┐
-            │ Detection     │   │ Services      │   │ SQLAlchemy    │
-            │ Service       │──▶│ Stats/Review  │──▶│ SQLite/Postgres│
-            └───────┬───────┘   └───────────────┘   └───────────────┘
-                    ▼
+            │ SystemService │   │ Detection     │   │ SQLAlchemy    │
+            │ bins/actuator │   │ Service       │──▶│ SQLite/Postgres│
+            │ AUTO loop     │   └───────┬───────┘   └───────────────┘
+            └───────┬───────┘           │
+                    ▼                   ▼
             ┌──────────────────────────────────────┐
             │ InferencePipeline                    │
             │  1. YOLOv8-seg ONNX (best.onnx)      │
@@ -132,6 +134,22 @@ docker run --rm -p 8000:8000 \
 | GET | `/health/live` | Liveness probe. |
 | GET | `/health/ready` | Cek DB + model siap. |
 | GET | `/api/v1/meta` | Info model, daftar kelas, kategori, warna, sudut servo. |
+| GET | `/api/v1/system` | Snapshot mesin: mode, sumber kamera, tong, aktuator, telemetri, deteksi aktif. |
+| POST | `/api/v1/system/mode` | Set `AUTO` / `MANUAL`. |
+| POST | `/api/v1/system/mode/toggle` | Toggle mode. |
+| POST | `/api/v1/system/emergency-stop` | Hentikan mesin darurat. |
+| POST | `/api/v1/system/emergency-reset` | Nyalakan kembali mesin. |
+| POST | `/api/v1/system/pause` | Jeda/lanjutkan simulasi. |
+| POST | `/api/v1/system/pause/toggle` | Toggle jeda. |
+| POST | `/api/v1/system/conveyor-speed` | Atur kecepatan konveyor (0–50 cm/s). |
+| POST | `/api/v1/system/camera-source` | Pilih sumber kamera: `simulation` / `webcam` / `ipcam`. |
+| POST | `/api/v1/system/ip-camera` | Atur URL + token kamera IP (admin). Token tidak dikembalikan. |
+| GET | `/api/v1/system/ip-camera/frame` | Frame JPEG terakhir dari kamera IP (`404` bila belum ada). |
+| POST | `/api/v1/system/arm-angle/{category}` | Atur sudut armbot kategori (-75..75). |
+| POST | `/api/v1/system/arm-angle/{category}/reset` | Kembalikan sudut armbot ke bawaan. |
+| POST | `/api/v1/system/bins/{category}/empty` | Kosongkan satu tong. |
+| POST | `/api/v1/system/manual` | Kirim satu item ke tong tertentu. |
+| POST | `/api/v1/auth/admin-pin` | Verifikasi PIN admin di server. |
 | POST | `/api/v1/detections` | Upload gambar (multipart) → deteksi + klasifikasi. |
 | POST | `/api/v1/detections/base64` | Sama, input base64/data URL. |
 | GET | `/api/v1/detections` | Riwayat run (filter kategori, `since`, `until`). |
@@ -232,16 +250,24 @@ Tambahkan ke `.env.local` Next.js:
 
 ```bash
 NEXT_PUBLIC_API_BASE_URL=http://localhost:8000
+# Opsional; hanya wajib bila GREENWASTE_ADMIN_API_KEY diisi.
+NEXT_PUBLIC_ADMIN_API_KEY=
 ```
 
-Lalu ganti data simulasi di `useWasteSimulation` secara bertahap:
+Frontend sekarang adalah thin client. Semua state mesin dan aturan bisnis berada
+di backend:
 
-1. `POST /api/v1/detections` untuk setiap frame/upload → isi `currentDetection`.
-2. `GET /api/v1/detections?limit=20` untuk tabel recent logs.
-3. `GET /api/v1/stats/summary?period=today` untuk counter & komposisi.
-4. `GET/POST /api/v1/reviews` untuk menggantikan `reviewService` berbasis
-   localStorage di `src/services/reviewService.ts`.
-5. `WS /ws/detections` untuk live camera.
+1. `useWasteSystem` polling `GET /api/v1/system` setiap 1,5 detik untuk tong,
+   aktuator, telemetri, dan deteksi aktif.
+2. Tombol admin (mode, emergency stop, kecepatan, kosongkan tong, pilih tong
+   manual) memanggil endpoint `/api/v1/system/*`; backend mengembalikan snapshot
+   terbaru sehingga UI tidak menghitung state sendiri.
+3. Mode `AUTO` menjalankan loop penyortiran di backend. Setiap event menaikkan
+   isi tong, menggerakkan servo, dan memperbarui telemetri.
+4. Upload `POST /api/v1/detections` dan frame kamera lewat
+   `WS /ws/detections?save=true` ikut memperbarui state mesin yang sama.
+5. `reviewService` memakai `GET/POST /api/v1/reviews`; balas/hapus memakai
+   `X-Admin-Key`. PIN admin diverifikasi oleh `POST /api/v1/auth/admin-pin`.
 
 CORS sudah mengizinkan `http://localhost:3000` dan `http://127.0.0.1:3000`
 (default; ubah lewat `GREENWASTE_CORS_ORIGINS`).
@@ -263,8 +289,71 @@ Contoh lengkap ada di `.env.example`.
 | `GREENWASTE_DATABASE_URL` | SQLite `data/greenwaste.db` | Bisa diganti PostgreSQL. |
 | `GREENWASTE_CORS_ORIGINS` | localhost:3000 | Pisahkan dengan koma atau JSON array. |
 | `GREENWASTE_MAX_UPLOAD_MB` | `10` | Batas ukuran upload/frame. |
-| `GREENWASTE_ADMIN_API_KEY` | kosong | Isi untuk mewajibkan `X-Admin-Key` pada moderasi ulasan. |
+| `GREENWASTE_ADMIN_API_KEY` | kosong | Isi untuk mewajibkan `X-Admin-Key` pada moderasi ulasan dan kontrol mesin. |
+| `GREENWASTE_ADMIN_PIN` | `123456` | PIN login panel admin (diverifikasi server). |
+| `GREENWASTE_IP_CAMERA_URL` | kosong | URL stream MJPEG/snapshot JPEG, mis. `http://192.168.1.10:8080/video`. Bisa diubah dari halaman Setting. |
+| `GREENWASTE_IP_CAMERA_API_KEY` | kosong | Token kamera; dikirim backend sebagai header, tidak pernah ke browser. |
+| `GREENWASTE_IP_CAMERA_API_KEY_HEADER` | `X-Api-Key` | Nama header token kamera. |
+| `GREENWASTE_IP_CAMERA_POLL_SECONDS` | `1.5` | Jarak minimum antar frame yang diproses (0.2–60 detik). |
+| `GREENWASTE_IP_CAMERA_TIMEOUT_SECONDS` | `10` | Timeout koneksi/baca awal kamera. |
+| `GREENWASTE_IP_CAMERA_RETRY_SECONDS` | `5` | Jeda sebelum mencoba ulang setelah stream gagal. |
+| `GREENWASTE_SIMULATION_ENABLED` | `true` | Jalankan loop AUTO di backend. Matikan bila mesin nyata menggantikan simulator. |
+| `GREENWASTE_SYSTEM_SEED_DEMO_STATE` | `true` | Isi tong awal dengan data demo. |
+| `GREENWASTE_SEED_DEMO_REVIEWS` | `true` | Isi 3 ulasan demo saat database masih kosong. |
 | `GREENWASTE_TIMEZONE` | `Asia/Jakarta` | Batas periode `today`. |
+| `GREENWASTE_MAX_RAM_MB` | `0` | Hard cap RAM proses via `RLIMIT_AS`. `0` = tanpa batas. |
+| `GREENWASTE_MAX_CPU_PERCENT` | `0` | Budget CPU (% satu core). `100` = 1 core. `0` = tanpa batas. |
+| `GREENWASTE_CPU_AFFINITY` | kosong | Pin ke core tertentu, mis. `0,1`. |
+| `GREENWASTE_MAX_CONCURRENCY` | `0` | Maksimal request HTTP berjalan; sisanya menunggu. |
+| `GREENWASTE_THREAD_POOL_WORKERS` | `0` | Ukuran thread pool untuk inference/upload. |
+| `GREENWASTE_ONNX_INTRA_OP_THREADS` | `2` | Thread paralel di dalam satu operasi ONNX. |
+| `GREENWASTE_ONNX_INTER_OP_THREADS` | `1` | Thread paralel antar operasi ONNX. |
+| `GREENWASTE_ONNX_CPU_MEM_ARENA` | `true` | `false` = arena CPU dilepas tiap run (RAM lebih kecil, sedikit lebih lambat). |
+
+### Membatasi RAM & CPU
+
+Semua limit bersifat opt-in: biarkan `0`/kosong untuk memakai default OS.
+Contoh untuk edge box kecil:
+
+```bash
+# .env
+GREENWASTE_ONNX_INTRA_OP_THREADS=1
+GREENWASTE_ONNX_INTER_OP_THREADS=1
+GREENWASTE_ONNX_CPU_MEM_ARENA=false
+GREENWASTE_THREAD_POOL_WORKERS=2
+GREENWASTE_MAX_CONCURRENCY=4
+GREENWASTE_MAX_RAM_MB=1024
+GREENWASTE_MAX_CPU_PERCENT=50
+# GREENWASTE_CPU_AFFINITY=0,1   # opsional, override core pinning
+```
+
+Cara kerja:
+
+1. **RAM** — `GREENWASTE_MAX_RAM_MB` dipasang sebagai `RLIMIT_AS` saat startup.
+   Setel di atas pemakaian steady-state (model + Python), mis. `1024`–`1536`.
+   Terlalu kecil membuat alokasi gagal (`MemoryError`) atau proses dibunuh
+   kernel. Kombinasikan dengan `GREENWASTE_ONNX_CPU_MEM_ARENA=false` agar
+   virtual memory ONNX tidak membengkak.
+2. **CPU** — `GREENWASTE_MAX_CPU_PERCENT` dicoba sebagai kuota cgroup v2
+   (`cpu.max`). Bila proses tidak memiliki cgroup yang bisa ditulis (umum pada
+   sesi desktop), backend otomatis fallback ke pinning `ceil(percent/100)` core
+   dan mencatatnya di log. Untuk throttling sub-core yang presisi gunakan
+   systemd `CPUQuota=` atau `docker run --cpus=0.5`.
+3. **Beban** — `GREENWASTE_THREAD_POOL_WORKERS` membatasi thread inference,
+   sedangkan `GREENWASTE_MAX_CONCURRENCY` memberi backpressure pada request HTTP.
+4. **ONNX** — `GREENWASTE_ONNX_INTRA_OP_THREADS` / `INTER_OP_THREADS` adalah
+   kontrol CPU paling langsung untuk inference. Nilai `1/1` paling aman untuk
+   mesin 1–2 core. Backend juga mengekspor `OMP_NUM_THREADS`,
+   `OPENBLAS_NUM_THREADS`, dan `MKL_NUM_THREADS` agar library native ikut patuh.
+
+Log startup menampilkan ringkasan, contoh:
+
+```text
+Resource limits active: ram<=1024MB, cpu<=50%, threads=2
+```
+
+Jalankan satu worker uvicorn (`--workers 1`) agar batas ini mencakup seluruh
+proses; bila butuh multi-worker, batasi per container/cgroup, bukan per proses.
 
 ## Testing
 
@@ -291,15 +380,15 @@ prediksi classifier.
 greenwaste-api/
 ├── app/
 │   ├── api/
-│   │   ├── v1/            # detections, stats, reviews, meta
+│   │   ├── v1/            # system, detections, stats, reviews, meta, auth
 │   │   ├── deps.py        # dependency injection
 │   │   ├── health.py
 │   │   └── ws.py          # WebSocket live camera
 │   ├── core/              # settings, logging, errors, middleware, time
-│   ├── db/                # SQLAlchemy models + engine
+│   ├── db/                # SQLAlchemy models + engine + demo seed
 │   ├── ml/                # ONNX detector/classifier, NMS, letterbox, mock
 │   ├── schemas/           # Pydantic request/response
-│   ├── services/          # detection, image, stats, review
+│   ├── services/          # system state, detection, image, stats, review
 │   ├── domain.py          # 6 kategori + metadata warna/servo
 │   └── main.py            # app factory + lifespan
 ├── config/classes.json    # kontrak kelas model → kategori UI
@@ -322,6 +411,8 @@ greenwaste-api/
   ini terbuka dan perlu auth/rate limit bila diekspos ke internet.
 - Schema DB saat ini dibuat dengan `create_all` untuk demo. Tambahkan Alembic
   sebelum mengelola migrasi produksi.
+- State mesin (`SystemService`) disimpan di memori proses. Jalankan satu worker
+  atau pindahkan state ke Redis/DB bila backend di-scale horizontal.
 - Untuk GPU, ganti provider ONNX Runtime ke `CUDAExecutionProvider` /
   `TensorrtExecutionProvider` dan pasang paket `onnxruntime-gpu`.
 - Naikkan jumlah worker Uvicorn hanya jika RAM mencukupi; setiap worker memuat

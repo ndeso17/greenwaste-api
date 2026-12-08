@@ -29,6 +29,8 @@ class OnnxDetector:
         iou_threshold: float = 0.45,
         max_detections: int = 50,
         intra_op_threads: int = 2,
+        inter_op_threads: int = 1,
+        cpu_mem_arena: bool = True,
     ) -> None:
         import onnxruntime as ort
 
@@ -37,6 +39,8 @@ class OnnxDetector:
 
         options = ort.SessionOptions()
         options.intra_op_num_threads = max(1, intra_op_threads)
+        options.inter_op_num_threads = max(1, inter_op_threads)
+        options.enable_cpu_mem_arena = cpu_mem_arena
         options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
         self.session = ort.InferenceSession(
             str(model_path),

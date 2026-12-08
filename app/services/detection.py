@@ -27,6 +27,7 @@ from app.schemas.detection import (
     PredictionInfo,
 )
 from app.services.image import encode_mask_png
+from app.services.system import RecordedDetection, SystemService
 
 logger = logging.getLogger(__name__)
 
@@ -68,9 +69,11 @@ class DetectionService:
         self,
         settings: Settings,
         engine: InferenceEngine,
+        system_service: SystemService | None = None,
     ) -> None:
         self.settings = settings
         self.engine = engine
+        self.system_service = system_service
 
     @property
     def model_info(self) -> ModelInfo:
@@ -108,6 +111,22 @@ class DetectionService:
             )
             for index, obj in enumerate(output.objects)
         ]
+
+        if self.system_service is not None and output.objects:
+            await self.system_service.record_detections(
+                [
+                    RecordedDetection(
+                        id=object_ids[index],
+                        category=obj.final.category,
+                        english_name=obj.final.english_name,
+                        confidence=float(obj.final.confidence) * 100.0,
+                        bbox=obj.bbox_percent,
+                        item_name=obj.final.english_name,
+                        created_at=created_at,
+                    )
+                    for index, obj in enumerate(output.objects)
+                ]
+            )
 
         if save and self.settings.persist_detections:
             run = DetectionRun(

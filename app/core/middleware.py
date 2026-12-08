@@ -1,7 +1,8 @@
-"""Request correlation + timing middleware."""
+"""Request correlation + timing + load-limiting middleware."""
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 import uuid
@@ -33,3 +34,24 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
             request_id,
         )
         return response
+
+
+class ConcurrencyLimitMiddleware(BaseHTTPMiddleware):
+    """Cap in-flight HTTP requests so CPU/RAM peaks stay bounded.
+
+    Requests beyond the limit wait instead of failing, which applies natural
+    backpressure to the dashboard's polling clients.
+    """
+
+    def __init__(self, app, limit: int) -> None:
+        super().__init__(app)
+        self.limit = max(1, limit)
+        self._semaphore: asyncio.Semaphore | None = None
+
+    async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
+        if self._semaphore is None:
+            # Created lazily inside the running loop.
+            self._semaphore = asyncio.Semaphore(self.limit)
+        async with self._semaphore:
+            return await call_next(request)
+

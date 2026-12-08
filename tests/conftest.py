@@ -24,6 +24,8 @@ def settings(tmp_path) -> Settings:
         class_config_path=REPO_ROOT / "config" / "classes.json",
         persist_detections=True,
         admin_api_key="test-admin",
+        simulation_enabled=False,
+        seed_demo_reviews=False,
     )
 
 

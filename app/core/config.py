@@ -64,12 +64,41 @@ class Settings(BaseSettings):
 
     # Runtime
     onnx_intra_op_threads: int = Field(default=2, ge=1)
+    onnx_inter_op_threads: int = Field(default=1, ge=1)
+    onnx_cpu_mem_arena: bool = True
     return_masks_default: bool = False
 
-    # Simple admin protection for review moderation endpoints.
+    # Resource guardrails (0 / empty = disabled). Applied at startup.
+    # RAM is a hard address-space cap; CPU is enforced with thread counts plus
+    # an optional cgroup v2 quota when the process owns its cgroup.
+    max_ram_mb: int = Field(default=0, ge=0)
+    max_cpu_percent: int = Field(default=0, ge=0, le=10_000)
+    cpu_affinity: str | None = None
+    max_concurrency: int = Field(default=0, ge=0)
+    thread_pool_workers: int = Field(default=0, ge=0)
+
+    # Simple admin protection for review/system write endpoints.
     # Empty means the endpoints are open (local demo mode).
     admin_api_key: str | None = None
+    admin_pin: str = "123456"
     review_max_items: int = Field(default=200, ge=1)
+
+    # Machine state / demo behaviour.
+    # Simulation runs the AUTO sorting loop in the backend so the UI is a thin client.
+    simulation_enabled: bool = True
+    system_seed_demo_state: bool = True
+    seed_demo_reviews: bool = True
+
+    # IP camera stream (MJPEG or JPEG snapshots over HTTP).
+    # The backend reads the stream itself so the machine keeps sorting even when
+    # no dashboard tab is open. The API key is sent as a request header and is
+    # never returned to the frontend.
+    ip_camera_url: str | None = None
+    ip_camera_api_key: str | None = None
+    ip_camera_api_key_header: str = "X-Api-Key"
+    ip_camera_poll_seconds: float = Field(default=1.5, ge=0.2, le=60.0)
+    ip_camera_timeout_seconds: float = Field(default=10.0, gt=0.0, le=120.0)
+    ip_camera_retry_seconds: float = Field(default=5.0, ge=0.5, le=300.0)
 
     @field_validator("timezone")
     @classmethod
@@ -94,6 +123,35 @@ class Settings(BaseSettings):
     def _empty_string_to_none(cls, value: Any) -> Any:
         if isinstance(value, str) and not value.strip():
             return None
+        return value
+
+    @field_validator("ip_camera_url", "ip_camera_api_key", mode="before")
+    @classmethod
+    def _empty_ip_camera_value_to_none(cls, value: Any) -> Any:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
+    @field_validator("ip_camera_api_key_header")
+    @classmethod
+    def _validate_ip_camera_header(cls, value: str) -> str:
+        header = value.strip()
+        if not header:
+            raise ValueError("ip_camera_api_key_header must not be blank")
+        return header
+
+    @field_validator("cpu_affinity", mode="before")
+    @classmethod
+    def _empty_affinity_to_none(cls, value: Any) -> Any:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
+    @field_validator("admin_pin")
+    @classmethod
+    def _validate_admin_pin(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("admin_pin must not be blank")
         return value
 
     def _resolve_path(self, value: Path) -> Path:
