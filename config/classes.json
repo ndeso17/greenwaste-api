@@ -1,0 +1,57 @@
+{
+  "version": 1,
+  "description": "Class contract for the GreenWaste ONNX models. The detector names are cross-checked against ONNX metadata at load time. The classifier has no embedded labels, so classifier_classes is the authoritative order for its 7 logits.",
+  "classifier_classes": [
+    "green",
+    "kaca",
+    "kardus",
+    "kertas",
+    "logam",
+    "organik",
+    "plastik"
+  ],
+  "classes": [
+    {
+      "index": 0,
+      "name": "green",
+      "category": "Organik",
+      "english_name": "Green Waste"
+    },
+    {
+      "index": 1,
+      "name": "kaca",
+      "category": "Kaca",
+      "english_name": "Glass"
+    },
+    {
+      "index": 2,
+      "name": "kardus",
+      "category": "Kardus",
+      "english_name": "Cardboard"
+    },
+    {
+      "index": 3,
+      "name": "kertas",
+      "category": "Kertas",
+      "english_name": "Paper"
+    },
+    {
+      "index": 4,
+      "name": "logam",
+      "category": "Logam",
+      "english_name": "Metal"
+    },
+    {
+      "index": 5,
+      "name": "organik",
+      "category": "Organik",
+      "english_name": "Organic"
+    },
+    {
+      "index": 6,
+      "name": "plastik",
+      "category": "Plastik",
+      "english_name": "Plastic"
+    }
+  ]
+}

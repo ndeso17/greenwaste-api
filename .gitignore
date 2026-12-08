@@ -1,0 +1,25 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Runtime
+.env
+data/
+logs/
+*.db
+*.sqlite
+*.sqlite3
+
+# Model artifacts (kept outside git; see models/README.md)
+models/*.onnx
+models/*.pt
+models/*.pth
+models/*.tflite
